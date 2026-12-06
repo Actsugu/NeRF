@@ -67,13 +67,14 @@ class NeRFMLP(nn.Module):
 
     def forward(self, x, d):
 
-        x_encoded = positional_encoding(x, 10)
-        d_encoded = positional_encoding(d, 4)
+        x_encoded = positional_encoding(x, FREQ_P)
+        d_encoded = positional_encoding(d, FREQ_D)
         
         h = self.position_before_skip(x_encoded)
         h = torch.cat((x_encoded, h), dim=-1)
         h = self.position_after_skip(h)
 
+        # 体密度 sigma 表示光线经过三维位置 x 附近时，每单位距离的衰减强度
         sigma = torch.relu(self.density_head(h))
         rgb = self.color_head(torch.cat((self.feature_head(h), d_encoded), dim=-1))
 
