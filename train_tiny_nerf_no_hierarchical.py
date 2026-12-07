@@ -1,3 +1,4 @@
+# NeRF 的简化版，不使用分层体采样
 import numpy as np
 import torch
 import torch.nn.functional as F
