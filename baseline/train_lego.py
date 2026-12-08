@@ -6,17 +6,16 @@ import json
 import math
 import os
 import time
-
 import numpy as np
 import torch
 import torch.nn.functional as F
 from PIL import Image
 from torch.utils.tensorboard import SummaryWriter
-
 from train_tiny_nerf import make_models, render_image, render_rays_hierarchical
 
 # 数据
 DATA_DIR = "data/nerf_synthetic"
+SCENE = "lego"
 DOWNSCALE = 1           # 缩放倍数  8 = tiny nerf
 WHITE_BACKGROUND = True # 原论文在 Blender 场景上用白色背景合成 RGBA
 
@@ -38,7 +37,6 @@ EVAL_VIEWS = 8          # 定期评估时使用的测试视角数
 SAVE_EVERY = 10000
 CHUNK = 2048            # 推理时每次送入的光线数
 
-
 def load_split(scene_dir, split, downscale, background):
     with open(os.path.join(scene_dir, f"transforms_{split}.json"), "r") as f:
         meta = json.load(f)
@@ -58,7 +56,6 @@ def load_split(scene_dir, split, downscale, background):
     focal = 0.5 * width / math.tan(0.5 * meta["camera_angle_x"])
     return images, torch.stack(poses), focal
 
-
 # 批量版本的 pixel_rays：每条光线可以来自不同的图片
 def batch_pixel_rays(image_ids, u, v, poses, height, width, focal):
     camera_dirs = torch.stack((
@@ -70,8 +67,6 @@ def batch_pixel_rays(image_ids, u, v, poses, height, width, focal):
     world_dirs = (rotation @ camera_dirs[..., None]).squeeze(-1)
     origins = poses[image_ids, :3, 3]
     return origins, world_dirs
-
-
 
 def sample_pixels(n_rays, n_images, height, width, step, device):
     image_ids = torch.randint(n_images, (n_rays,), device=device)
@@ -111,7 +106,6 @@ def evaluate(test_ids, test_images, test_poses, height, width, focal, coarse, fi
     coarse.train()
     fine.train()
     return sum(scores_c) / len(scores_c), sum(scores_f) / len(scores_f)
-
 
 def main():
     parser = argparse.ArgumentParser()
