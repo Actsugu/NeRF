@@ -1,4 +1,3 @@
-# 复现 NeRF 论文中的模型训练方法
 # 使用 作者提供的示例数据
 # http://cseweb.ucsd.edu/~viscomp/projects/LF/papers/ECCV20/nerf/tiny_nerf_data.npz 
 
