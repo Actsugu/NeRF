@@ -22,13 +22,14 @@ N_COARSE = 64
 N_FINE = 128
 
 # 训练参数
-STEPS = 1000
-RAYS = 1024 # 训练时每一步随机抽取的射线数，相当于 batchsize
+STEPS = 40000
+SAVE_STEPS = 4000 # 每 1000 步保存一次权重
+RAYS = 2048 # 训练时每一步随机抽取的射线数，相当于 batchsize # 2048 约占 7.7 GB 显存
 LR = 5e-4
 LR_FINAL = 5e-5
 ADAM_EPS = 1e-7
 SEED = 0
-LOG_EVERY = 100 # 每 100 步记录一次日志
+LOG_EVERY = 1000 # 每 1000 步记录一次日志
 CHUNK = 1024  # 推理时每次送入的光线数
 NUM_TRAIN = 100 # TinyNeRF 数据集共 106 张图片，前 100 张训练，其余用于测试
 
@@ -127,7 +128,6 @@ def make_models(device):
     """
     return coarse, fine
 
-
 def full_image_rays(pose, height, width, focal, device):
     v, u = torch.meshgrid(
         torch.arange(height, device=device, dtype=torch.float32),
@@ -177,10 +177,11 @@ def main():
         lr=LR, betas=(0.9, 0.999), eps=ADAM_EPS,
     )
 
-    coarse.train()
-    fine.train()
+
     start = time.time()
     for step in range(1, STEPS + 1):
+        coarse.train()
+        fine.train()
         lr = LR * (LR_FINAL / LR) ** ((step - 1) / max(STEPS - 1, 1))
         for group in optimizer.param_groups:
             group["lr"] = lr
@@ -221,8 +222,9 @@ def main():
                 writer.add_scalar("coarse_PSNR/test", sum(scores_c) / n, step)
                 writer.add_scalar("fine_PSNR/test", sum(scores_f) / n, step)
 
-    torch.save({"coarse": coarse.state_dict(), "fine": fine.state_dict()}, "tiny_nerf_weights.pt")
-    print("saved weights as tiny_nerf_weights.pt")
+        if step in range(0, STEPS, SAVE_STEPS) or step == STEPS:
+            torch.save({"coarse": coarse.state_dict(), "fine": fine.state_dict()}, f"weights/tiny_nerf/tiny_nerf_weights_{step}.pt")
+            print(f"saved weights as tiny_nerf_weights_{step}.pt")
 
 if __name__ == "__main__":
     main()
