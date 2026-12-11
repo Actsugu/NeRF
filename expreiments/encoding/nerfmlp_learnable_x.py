@@ -1,4 +1,4 @@
-# 改为可学习位置编码
+# 将 x 的频率从固定改为可学习
 # 把固定频率 2^k·π 换成可学习矩阵 B
 # 参考 Learnable Fourier Features (Li et al. 2021)
 import torch
