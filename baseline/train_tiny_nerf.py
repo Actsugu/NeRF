@@ -1,5 +1,5 @@
 # 复现 NeRF 论文中的模型训练方法
-# 使用 作者提供的示例数据
+# 使用作者提供的示例数据 tinynerf（缩放后的乐高合成数据）
 # http://cseweb.ucsd.edu/~viscomp/projects/LF/papers/ECCV20/nerf/tiny_nerf_data.npz 
 
 import time
@@ -7,6 +7,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 from torch.utils.tensorboard import SummaryWriter
+from pathlib import Path
 
 from nerfmlp import NeRFMLP
 
@@ -23,14 +24,14 @@ N_FINE = 128
 
 # 训练参数
 STEPS = 40000
-SAVE_STEPS = 4000 # 每 1000 步保存一次权重
-RAYS = 2048 # 训练时每一步随机抽取的射线数，相当于 batchsize # 2048 约占 7.7 GB 显存
+SAVE_STEPS = 10000 # 每 10000 步保存一次权重
+RAYS = 2048 # 训练时每一步随机抽取的射线数，相当于 batchsize
 LR = 5e-4
 LR_FINAL = 5e-5
 ADAM_EPS = 1e-7
 SEED = 0
-LOG_EVERY = 1000 # 每 1000 步记录一次日志
-CHUNK = 1024  # 推理时每次送入的光线数
+LOG_EVERY = 2000 # 每 2000 步记录一次日志
+CHUNK = 2048  # 推理时每次送入的光线数
 NUM_TRAIN = 100 # TinyNeRF 数据集共 106 张图片，前 100 张训练，其余用于测试
 
 # 把像素坐标转换成世界坐标系下的一条光线（原点 + 方向）
@@ -59,24 +60,35 @@ def stratified_samples(n_rays, samples, training, device, near=NEAR, far=FAR):
     return t, edges.expand(n_rays, samples + 1)
 
 # 逆变换采样：把 coarse 权重当成分段常数 PDF，从中采 n_fine 个新位置
-def sample_pdf(edges, weights, n_fine, deterministic=False):
-    pdf = weights + 1e-5  # 防止整条光线权重全为 0
-    pdf = pdf / pdf.sum(dim=-1, keepdim=True)
-    cdf = F.pad(pdf.cumsum(dim=-1), (1, 0))  # [R, S+1]，从 0 开始
-    n_rays = cdf.shape[0]
+def sample_pdf(bins, weights, n_fine, deterministic=False):
+    # bins 比 weights 多一个元素，表示各个 PDF 区间的边界。
+    weights = weights + 1e-5
+    pdf = weights / weights.sum(dim=-1, keepdim=True)
+    cdf = F.pad(pdf.cumsum(dim=-1), (1, 0), value=0.0)
+
     if deterministic:
-        u = (torch.arange(n_fine, device=cdf.device, dtype=cdf.dtype) + 0.5) / n_fine
-        u = u.expand(n_rays, n_fine).contiguous()
+        u = torch.linspace(
+            0.0, 1.0, n_fine, device=cdf.device, dtype=cdf.dtype
+        )
+        u = u.expand(cdf.shape[0], n_fine).contiguous()
     else:
-        u = torch.rand(n_rays, n_fine, device=cdf.device, dtype=cdf.dtype)
-    # 找到每个 u 落在 CDF 的哪个区间
+        u = torch.rand(
+            cdf.shape[0], n_fine, device=cdf.device, dtype=cdf.dtype
+        )
+
     idx = torch.searchsorted(cdf.contiguous(), u, right=True)
-    idx = idx.clamp(1, cdf.shape[-1] - 1)
-    cdf_lo, cdf_hi = cdf.gather(-1, idx - 1), cdf.gather(-1, idx)
-    edge_lo, edge_hi = edges.gather(-1, idx - 1), edges.gather(-1, idx)
-    # 在区间内线性插值
-    frac = (u - cdf_lo) / (cdf_hi - cdf_lo).clamp_min(1e-5)
-    return edge_lo + frac * (edge_hi - edge_lo)
+    below = (idx - 1).clamp_min(0)
+    above = idx.clamp_max(cdf.shape[-1] - 1)
+
+    cdf_lo = cdf.gather(-1, below)
+    cdf_hi = cdf.gather(-1, above)
+    bin_lo = bins.gather(-1, below)
+    bin_hi = bins.gather(-1, above)
+
+    denom = cdf_hi - cdf_lo
+    denom = torch.where(denom < 1e-5, torch.ones_like(denom), denom)
+    fraction = (u - cdf_lo) / denom
+    return bin_lo + fraction * (bin_hi - bin_lo)
 
 # 在光线的采样位置 t 上查询 MLP
 def query(model, origins, directions, viewdirs, t):
@@ -86,33 +98,49 @@ def query(model, origins, directions, viewdirs, t):
 
 # 离散体渲染
 # δ_i = t_{i+1} - t_i，最后一段取到 far 为止；far 之后剩下的透射率交给背景色
-def composite(t, rgb, sigma, direction_norm, background, far=FAR):
-    deltas = torch.diff(t, dim=-1, append=torch.full_like(t[:, :1], far)).clamp_min(0.0)
-    optical_depth = sigma * deltas * direction_norm  # 区间的光学厚度
-    alpha = -torch.expm1(-optical_depth)  # 区间的不透明度
-    prefix = F.pad(optical_depth.cumsum(dim=-1)[:, :-1], (1, 0))  # 累计光学厚度
-    weights = torch.exp(-prefix) * alpha  # w_i = T_i * alpha_i
-    remaining = torch.exp(-optical_depth.sum(dim=-1, keepdim=True))
-    color = (weights[..., None] * rgb).sum(dim=1) + remaining * background
+def composite(t, rgb, sigma, direction_norm, background):
+    deltas = t[..., 1:] - t[..., :-1]
+    last_delta = torch.full_like(t[..., :1], 1e10)
+    distances = torch.cat((deltas, last_delta), dim=-1) * direction_norm
+
+    alpha = 1.0 - torch.exp(-sigma * distances)
+    survival = 1.0 - alpha + 1e-10
+    transmittance = F.pad(survival[..., :-1], (1, 0), value=1.0).cumprod(dim=-1)
+    weights = alpha * transmittance
+
+    color = (weights[..., None] * rgb).sum(dim=-2)
+    opacity = weights.sum(dim=-1, keepdim=True)
+    color = color + (1.0 - opacity) * background
     return color, weights
+
 
 # 分层体采样渲染：返回 coarse 和 fine 两个颜色
 # Coarse 网络先沿整条射线探路，Fine 网络再把更多采样点放到最影响像素颜色的位置
-def render_rays_hierarchical(origins, directions, coarse, fine, background,
-                             n_coarse=N_COARSE, n_fine=N_FINE):
+def render_rays_hierarchical(
+    origins, directions, coarse, fine, background,
+    n_coarse=N_COARSE, n_fine=N_FINE,
+):
     training = coarse.training
     direction_norm = directions.norm(dim=-1, keepdim=True)
-    viewdirs = directions / direction_norm  # MLP 用单位方向；t 和 δ 仍基于原始 directions
+    viewdirs = directions / direction_norm
 
-    # 粗采样 + coarse 网络
-    t_coarse, edges = stratified_samples(len(origins), n_coarse, training, origins.device)
+    t_coarse, _ = stratified_samples(
+        len(origins), n_coarse, training, origins.device
+    )
     rgb_c, sigma_c = query(coarse, origins, directions, viewdirs, t_coarse)
-    color_c, weights_c = composite(t_coarse, rgb_c, sigma_c, direction_norm, background)
+    color_c, weights_c = composite(
+        t_coarse, rgb_c, sigma_c, direction_norm, background
+    )
 
-    # 按 coarse 权重逆 CDF 采样细采样点（不传梯度）
-    t_fine = sample_pdf(edges, weights_c.detach(), n_fine, deterministic=not training)
+    # 用实际 coarse 采样点的中点作为 PDF 边界，去掉首尾权重。
+    t_mid = 0.5 * (t_coarse[..., 1:] + t_coarse[..., :-1])
+    t_fine = sample_pdf(
+        t_mid,
+        weights_c[..., 1:-1].detach(),
+        n_fine,
+        deterministic=not training,
+    )
 
-    # 粗点 + 细点合并排序，送进 fine 网络
     t_all, _ = torch.sort(torch.cat((t_coarse, t_fine), dim=-1), dim=-1)
     rgb_f, sigma_f = query(fine, origins, directions, viewdirs, t_all)
     color_f, _ = composite(t_all, rgb_f, sigma_f, direction_norm, background)
@@ -121,11 +149,6 @@ def render_rays_hierarchical(origins, directions, coarse, fine, background,
 
 def make_models(device):
     coarse, fine = NeRFMLP().to(device), NeRFMLP().to(device)
-    """
-    with torch.no_grad():
-        coarse.density_head.bias.fill_(0.1)
-        fine.density_head.bias.fill_(0.1)
-    """
     return coarse, fine
 
 def full_image_rays(pose, height, width, focal, device):
@@ -222,9 +245,16 @@ def main():
                 writer.add_scalar("coarse_PSNR/test", sum(scores_c) / n, step)
                 writer.add_scalar("fine_PSNR/test", sum(scores_f) / n, step)
 
-        if step in range(0, STEPS, SAVE_STEPS) or step == STEPS:
-            torch.save({"coarse": coarse.state_dict(), "fine": fine.state_dict()}, f"weights/tiny_nerf/tiny_nerf_weights_{step}.pt")
-            print(f"saved weights as tiny_nerf_weights_{step}.pt")
+        if step % SAVE_STEPS == 0 or step == STEPS:
+            weights_dir = Path("weights/tiny_nerf")
+            weights_dir.mkdir(parents=True, exist_ok=True)
+
+            weights_path = weights_dir / f"tiny_nerf_weights_{step}.pt"
+            torch.save(
+                {"coarse": coarse.state_dict(), "fine": fine.state_dict()},
+                weights_path,
+            )
+            print(f"saved weights as {weights_path}")
 
 if __name__ == "__main__":
     main()
