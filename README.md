@@ -1,11 +1,15 @@
 # NeRF
 AI206 Project
+
 ## 基线
 /baseline \
 复现了 NeRF 论文中的模型架构和训练方法，给出在 TinyNeRF 和 Lego 数据集上的演示 \
-参考 https://github.com/bmild/nerf
+参考\
+https://github.com/bmild/nerf  \
+https://github.com/yenchenlin/nerf-pytorch
 ## 实验
-/experiments
+/experiments \
+为提高效率，均采用 TinyNeRF 数据集
 ### 单个网络
 /non_hierarchical \
 复现 NeRF 论文中单个网络和 coarse fine 两个网络的对比实验
