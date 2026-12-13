@@ -6,17 +6,36 @@ AI206 Project
 复现了 NeRF 论文中的模型架构和训练方法，给出在 TinyNeRF 和 Lego 数据集上的演示 \
 参考\
 https://github.com/bmild/nerf  \
-https://github.com/yenchenlin/nerf-pytorch
+https://github.com/yenchenlin/nerf-pytorch \
+
+TinyNeRF 基线\
+按照论文和官方实现的默认配置，每步 2048 条射线，训练 40000 步。模型在 30000 步后基本稳定，PSNR 取 30000-40000 步的平均值。
+|fine_PSNR/train|fine_PSNR/test|coarse_PSNR/test|训练耗时|
+|---|---|---|---|
+|32.52|30.536|29.462|1.776h|
+
 ## 实验
 /experiments \
 为提高效率，均采用 TinyNeRF 数据集
+
 ### 单个网络
 /non_hierarchical \
 复现 NeRF 论文中单个网络和 coarse fine 两个网络的对比实验
+
 ### 编码
 /encoding
 测试编码器的作用 \
-对比不使用编码 - NeRF 原版的正余弦编码 - 可学习频率的正余弦编码
+对比不使用编码 - NeRF 原版的正余弦编码（baseline） - 仅 x 使用可学习频率的正余弦编码（learnable_x） - x、d均使用可学习频率的正余弦编码（learnable_xd）
+下表中“-”表示较基线更差，“+”表示较基线更优
+|编码|fine_PSNR/train|fine_PSNR/test|coarse_PSNR/test|训练耗时|可训练参数量|
+|---|---|---|---|---|
+|baseline|32.520|30.536|29.462|1.776|1,187,848|
+|learnable_x|32.940(+1.3%)|30.548(+0.039%)|29.590(+0.43%)|1.807(-1.7%)|1,188,028(-0.0015%)|
+|learnable_xd|32.944(+1.3%)|30.576(+0.13%)|29.694(+0.79%)|1.807(-1.7%)|1,188,100(-0.0021%)|
+|non_encoding (failed)|/|/|/|/|/|
+|baseline_‌softplus|32.520|30.536|29.462|1.776|1,187,848| TODO
+|non_encoding_softplus|32.520|30.536|29.462|1.776|1,187,848| TODO
+
 ## 失败的训练
 /failedtrain 记录失败的训练。
 粗、细两个网络的密度输入全部为负，通过 ReLU 后梯度全部为 0，权重无法更新。\
