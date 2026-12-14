@@ -10,9 +10,9 @@ https://github.com/yenchenlin/nerf-pytorch \
 
 TinyNeRF 基线\
 按照论文和官方实现的默认配置，每步 2048 条射线，训练 40000 步。模型在 30000 步后基本稳定，PSNR 取 30000-40000 步的平均值。训练耗时取训练 40000 步的总用时，只有单次数据。
-|fine_PSNR/train|fine_PSNR/test|coarse_PSNR/test|训练耗时/h|可训练参数量
-|---|---|---|---|---|
-|32.52|30.536|29.462|1.776|1,187,848|
+||fine_PSNR/train (db)|fine_PSNR/test (db)|coarse_PSNR/test (db)|训练耗时 (h)|可训练参数量|
+|---|---|---|---|---|---|
+|baseline|32.520|30.536|29.462|1.776|1,187,848|
 
 ## 实验
 /experiments \
