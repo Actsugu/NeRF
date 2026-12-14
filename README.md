@@ -25,7 +25,7 @@ TinyNeRF 基线\
 ### 编码
 /encoding
 测试编码器的作用 \
-|实验|fine_PSNR/train|fine_PSNR/test|coarse_PSNR/test|训练耗时/h|可训练参数量|
+|实验|fine_PSNR/train (db)|fine_PSNR/test (db)|coarse_PSNR/test (db)|训练耗时 (h)|可训练参数量|
 |---|---|---|---|---|---|
 |NeRF 原版 (baseline)|32.520|30.536|29.462|1.776|1,187,848|
 |仅 x 使用可学习频率的正余弦编码 (learnable_x)|32.940(+1.30%)|30.548(+0.04%)|29.590|1.807|1,188,028(+0.00%)|
